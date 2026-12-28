@@ -1,0 +1,168 @@
+const HOST = 'https://personal.connectapi.garmin.com';
+const TOKEN = '/personalapitoken-service/personal-api/personal-api-key/token';
+const DAY = 86400000;
+const PAGE_SIZE = 99;
+const MAX_PAGES = 10;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const sports = [
+  [/run/, 'run'], [/cycl|bik/, 'ride'], [/swim/, 'swim'], [/hik|walk/, 'hike'],
+  [/row/, 'row'], [/ski|snowboard/, 'ski'], [/climb/, 'climb'], [/yoga|pilates/, 'yoga'],
+  [/tennis|pickleball|squash|badminton/, 'racket'], [/football|soccer/, 'football'],
+  [/box|martial/, 'fight'], [/dance/, 'dance'],
+];
+
+function importError(message, status = 502) {
+  return Object.assign(new Error(message), { status });
+}
+
+function rows(value) {
+  if (!Array.isArray(value)) throw importError('Garmin returned an unexpected response.');
+  return value;
+}
+
+export async function pullGarmin(key, { fetcher = fetch, now = Date.now() } = {}) {
+  const endDate = new Date(now).toISOString().slice(0, 10);
+  const startDate = new Date(now - 29 * DAY).toISOString().slice(0, 10);
+  const range = new URLSearchParams({ startDate, endDate });
+  const signal = AbortSignal.timeout(25000);
+  async function request(path, authorization, method = 'GET') {
+    let response;
+    try {
+      response = await fetcher(HOST + path, {
+        method, headers: { Authorization: authorization, Accept: 'application/json' },
+        signal, redirect: 'error',
+      });
+    } catch {
+      throw importError('Could not reach Garmin. Try again shortly.');
+    }
+    if ([401, 403].includes(response.status)) {
+      throw importError('Garmin rejected access. Check the server’s Personal API key and its expiry.');
+    }
+    if (response.status === 429) throw importError('Garmin is rate limiting requests. Try again later.', 429);
+    if (!response.ok) throw importError('Garmin could not complete the sync.');
+    if (response.status === 204) return null;
+    try { return await response.json(); }
+    catch { throw importError('Garmin returned an unexpected response.'); }
+  }
+  const auth = await request(TOKEN, 'ApiKey ' + key, 'POST');
+  if (typeof auth?.access_token !== 'string' || !auth.access_token) {
+    throw importError('Garmin did not return an access token.');
+  }
+  const get = path => request(path, 'Bearer ' + auth.access_token);
+  async function getActivities() {
+    const activities = [];
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const query = new URLSearchParams(range);
+      query.set('start', String(page * PAGE_SIZE));
+      query.set('limit', String(PAGE_SIZE));
+      const batch = rows(await get('/activitylist-service/activities/search/activities?' + query));
+      activities.push(...batch);
+      if (batch.length < PAGE_SIZE) return activities;
+    }
+    throw importError('Garmin returned too many activities for one sync.');
+  }
+  const pulls = await Promise.allSettled([
+    getActivities(),
+    get('/usersummary-service/v2/dailysummaries?' + range),
+    get('/sleep-service/sleep/dailySleepSummariesByDate?' + range),
+    get('/hrv-service/hrv/daily/' + startDate + '/' + endDate),
+    get('/weight-service/weight/all/' + startDate + '/' + endDate),
+  ]);
+  const failure = pulls.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
+  const [activities, daily, sleep, hrv, weight] = pulls.map(result => result.value);
+  return {
+    activities, daily: rows(daily?.data), sleep: rows(sleep ?? []),
+    hrv: rows(hrv === null ? [] : hrv.hrvSummaries), weight: rows(weight ?? []),
+  };
+}
+
+function activityOf(row) {
+  const id = String(row?.activityId ?? '');
+  if (!/^\d+$/.test(id) || !Number.isSafeInteger(Number(id))) return null;
+  const d = row.startTimeLocal?.slice(0, 10);
+  const at = Date.parse(String(row.startTimeGMT ?? '').replace(' ', 'T') + 'Z');
+  if (!DATE.test(d) || !Number.isFinite(at) || !(row.duration > 0)) return null;
+  const type = String(row.activityType?.typeKey ?? '');
+  const sport = sports.find(([pattern]) => pattern.test(type))?.[1] || 'other';
+  const title = typeof row.activityName === 'string' ? row.activityName.trim().slice(0, 80) : '';
+  return {
+    id: 'garmin-' + id,
+    activity: {
+      d, at, sport, min: Math.max(1, Math.min(1440, Math.round(row.duration / 60))), src: 'garmin',
+      ...(title ? { title } : {}),
+      ...(row.distance > 0 && row.distance < 1000000 ? { km: Math.round(row.distance / 10) / 100 } : {}),
+    },
+  };
+}
+
+export function mergeGarmin(state, data, stamp) {
+  const activities = state.activities ?? {};
+  const existing = Object.values(activities);
+  let added = 0;
+  let skipped = 0;
+  for (const row of data.activities) {
+    const record = activityOf(row);
+    if (!record) { skipped++; continue; }
+    const { id, activity } = record;
+    const overlap = existing.some(entry => entry?.src !== 'garmin' && entry?.sport === activity.sport &&
+      Math.abs((entry?.at ?? 0) - activity.at) < 300000);
+    if (Object.hasOwn(activities, id) || overlap) { skipped++; continue; }
+    activities[id] = { ...activity, _ts: stamp };
+    added++;
+  }
+  if (added) state.activities = activities;
+
+  const days = new Map();
+  function put(date, key, value, min, max) {
+    if (!DATE.test(date) || !Number.isFinite(value) || value < min || value > max) return;
+    if (!days.has(date)) days.set(date, {});
+    days.get(date)[key] = value;
+  }
+  for (const row of data.daily) {
+    if (row?.source && String(row.source).toLowerCase() !== 'garmin') continue;
+    put(row?.calendarDate, 'steps', row?.movement?.steps?.value, 0, 200000);
+    put(row?.calendarDate, 'rhr', row?.heartRate?.restingValue, 25, 250);
+  }
+  for (const row of data.sleep) put(row?.calendarDate, 'sleep', row?.sleepTimeSeconds / 60, 1, 1440);
+  for (const row of data.hrv) put(row?.calendarDate, 'hrv', row?.lastNightAvg, 1, 400);
+  const weights = data.weight.filter(row => Number.isFinite(row?.timestampGMT));
+  weights.sort((a, b) => a.timestampGMT - b.timestampGMT);
+  for (const row of weights) put(row.calendarDate, 'weightKg', row.weight, 15, 700);
+
+  const health = state.garminHealth ?? {};
+  let healthDays = 0;
+  for (const [date, metrics] of days) {
+    const previous = health[date] ?? {};
+    if (Object.entries(metrics).every(([key, value]) => previous[key] === value)) continue;
+    health[date] = { ...previous, ...metrics, _ts: stamp };
+    healthDays++;
+  }
+  if (healthDays) state.garminHealth = health;
+  return { added, skipped, healthDays };
+}
+
+export function garminRoutes({ json, readSession, writeStateAs, key, ownerId, pull = pullGarmin }) {
+  let syncing = false;
+  return {
+    'POST /api/integrations/garmin/sync': async (req, res) => {
+      const user = readSession(req);
+      if (!user) return json(res, 401, { error: 'not signed in' });
+      if (!key || !ownerId || user.id !== ownerId) return json(res, 404, { error: 'Garmin sync is unavailable for this profile.' });
+      if (syncing) return json(res, 409, { error: 'Garmin sync is already running.' });
+      syncing = true;
+      try {
+        const data = await pull(key);
+        const result = writeStateAs(user.id, (state, stamp) => mergeGarmin(state, data, stamp), {
+          skipIf: result => result.added === 0 && result.healthDays === 0,
+        });
+        return json(res, 200, result);
+      } catch (error) {
+        if (!error.status) throw error;
+        return json(res, error.status, { error: error.message });
+      } finally {
+        syncing = false;
+      }
+    },
+  };
+}

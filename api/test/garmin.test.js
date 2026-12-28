@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { garminRoutes, mergeGarmin, pullGarmin } from '../integrations/garmin.js';
+import { stampPut } from '../sync-stamps.js';
+
+const day = '2026-12-28';
+const activity = {
+  activityId: 123, activityName: 'Morning run', activityType: { typeKey: 'running' },
+  startTimeGMT: '2026-12-27 20:00:00', startTimeLocal: day + ' 07:00:00',
+  duration: 1800, distance: 5000,
+};
+const data = {
+  activities: [activity, activity],
+  daily: [{ calendarDate: day, movement: { steps: { value: 5000 } }, heartRate: { restingValue: 54 } }],
+  sleep: [{ calendarDate: day, sleepTimeSeconds: 27000 }],
+  hrv: [{ calendarDate: day, lastNightAvg: 44 }],
+  weight: [{ calendarDate: day, timestampGMT: 100, weight: 80 }],
+};
+
+test('Garmin merges one activity and one health row repeatedly without duplicates', () => {
+  const state = {};
+  assert.deepEqual(mergeGarmin(state, data, 100), { added: 1, skipped: 1, healthDays: 1 });
+  assert.deepEqual(state.activities['garmin-123'], {
+    d: day, at: Date.parse('2026-12-27T20:00:00Z'), sport: 'run', min: 30, km: 5,
+    title: 'Morning run', src: 'garmin', _ts: 100,
+  });
+  assert.deepEqual(state.garminHealth[day], { steps: 5000, rhr: 54, sleep: 450, hrv: 44, weightKg: 80, _ts: 100 });
+  assert.deepEqual(mergeGarmin(state, data, 200), { added: 0, skipped: 2, healthDays: 0 });
+  const next = structuredClone(state);
+  next.activities['garmin-123'] = { _ts: 300 };
+  stampPut(state, next, { stamped: true, now: 300 });
+  assert.equal(mergeGarmin(next, data, 400).added, 0);
+  assert.deepEqual(next.activities['garmin-123'], { _ts: 300 });
+  assert.equal(next.garminHealth[day].steps, 5000);
+});
+
+test('Garmin skips matching activity imported through Health Connect', () => {
+  const state = { activities: { existing: { sport: 'run', at: Date.parse('2026-12-27T20:00:30Z'), src: 'hc' } } };
+  assert.deepEqual(mergeGarmin(state, data, 100), { added: 0, skipped: 2, healthDays: 1 });
+  assert.deepEqual(Object.keys(state.activities), ['existing']);
+});
+
+test('Garmin exchanges the key and queries official endpoints using the bearer token', async () => {
+  const fetcher = async (input, options) => {
+    const url = new URL(input);
+    assert.equal(url.origin, 'https://personal.connectapi.garmin.com');
+    assert.equal(options.redirect, 'error');
+    if (options.method === 'POST') {
+      assert.equal(options.headers.Authorization, 'ApiKey demo-key');
+      return Response.json({ access_token: 'demo-token' });
+    }
+    assert.equal(options.headers.Authorization, 'Bearer demo-token');
+    if (url.pathname.startsWith('/activitylist')) {
+      assert.equal(url.searchParams.get('startDate'), '2026-11-29');
+      return Response.json(data.activities);
+    }
+    if (url.pathname.startsWith('/usersummary')) return Response.json({ data: data.daily });
+    if (url.pathname.startsWith('/sleep')) return Response.json(data.sleep);
+    if (url.pathname.startsWith('/hrv')) return Response.json({ hrvSummaries: data.hrv });
+    assert.equal(url.pathname, '/weight-service/weight/all/2026-11-29/2026-12-28');
+    return Response.json(data.weight);
+  };
+  assert.deepEqual(await pullGarmin('demo-key', { fetcher, now: Date.parse(day) }), data);
+});
+
+test('Garmin only runs for its configured profile, locks concurrent requests and skips writes on error', async () => {
+  let rejectPull;
+  const route = garminRoutes({
+    key: 'demo-key', ownerId: 'owner', readSession: req => req.user,
+    json: (_res, status) => status,
+    pull: () => new Promise((_resolve, reject) => { rejectPull = reject; }),
+    writeStateAs: () => assert.fail('failed pull must never write'),
+  })['POST /api/integrations/garmin/sync'];
+  assert.equal(await route({}), 401);
+  assert.equal(await route({ user: { id: 'other' } }), 404);
+  const first = route({ user: { id: 'owner' } });
+  assert.equal(await route({ user: { id: 'owner' } }), 409);
+  rejectPull(Object.assign(new Error('Garmin failed'), { status: 502 }));
+  assert.equal(await first, 502);
+});

@@ -380,6 +380,28 @@ workout out of its own Health export. `watchClaimed` in `watch-sync.js` is the e
 
 ## Garmin's other programmes
 
+### Personal API on this self-hosted build
+
+Set `GARMIN_PROFILE_ID` to the OpenGYM profile ID that owns the Garmin account and inject
+`GARMIN_PERSONAL_API_KEY` into the API container from your server's secret store. For Docker Compose,
+the API service reads its environment from `.env`. The owner can find their profile ID in the signed-in
+`GET /api/me` response (`user.id`). Build the API and web images from this checkout.
+
+Sign in as that profile and use **Settings → Integrations → Garmin Connect → Sync now**. Each sync
+checks the last 30 calendar dates (UTC). Activities appear in History as summaries. Garmin health
+history on the same settings screen shows daily sleep, resting heart rate, overnight HRV, steps,
+and the last Garmin weigh-in for each date. These records are part of the profile's synced data and
+may be included in backups. Garmin weigh-ins are displayed in this history.
+
+Activity IDs are retained when a Garmin activity is deleted, so a later sync skips it. The import
+also skips existing activities of the same sport that started within five minutes. Health readings
+update their daily row. If a Garmin request fails, the sync leaves the profile unchanged.
+
+To disable sync, remove the two environment settings and recreate the API container. To restore the
+previous build, redeploy the previous API and web images. Disabling sync leaves imported data in the profile.
+
+### Business APIs
+
 The **Garmin Connect Developer Program** (Health API, Activity API, Training API, Women's Health and
 Courses) is separate from Connect IQ: it is a server-to-server integration with Garmin Connect, for
 companies. It needs an application to Garmin (company name, use case, privacy policy, a server that

@@ -38,7 +38,7 @@ export const SPORT_ICON = {
 // The durations the sheet offers in one tap, in minutes.
 export const SPORT_PRESETS = [30, 60, 90]
 export const ACTIVITY_MIN_MAX = 24 * 60
-export const SOURCES = ['hc', 'ah', 'import', 'manual', 'or']
+export const SOURCES = ['hc', 'ah', 'import', 'manual', 'or', 'garmin']
 const TITLE_MAX = 80
 
 // What a sport asks of the muscles, for the recovery model: per 30 minutes, in hard-set

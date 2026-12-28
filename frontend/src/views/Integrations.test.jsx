@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   user: null, config: null, MOBILE: false, health: null, sheets: [], navs: [], toast: null, calls: [], answers: {}, confirm: null, menu: null,
 }))
 vi.mock('../store/useStore.js', () => {
-  const snap = () => ({ S: {}, user: mocks.user, config: mocks.config, coachLocal: null })
+  const snap = () => ({ S: mocks.state || {}, user: mocks.user, config: mocks.config, coachLocal: null, pullState: mocks.pullState })
   const useStore = selector => (selector ? selector(snap()) : snap())
   useStore.getState = snap
   return { useStore }
@@ -56,7 +56,7 @@ import { searchSettings } from './settings-pages.js'
 
 let host, root, sheetHost, sheetRoot
 beforeEach(() => {
-  Object.assign(mocks, { search: '', user: null, config: null, MOBILE: false, health: null, sheets: [], navs: [], calls: [], answers: {}, confirm: null, menu: null, toast: vi.fn() })
+  Object.assign(mocks, { search: '', user: null, config: null, MOBILE: false, health: null, sheets: [], navs: [], calls: [], answers: {}, confirm: null, menu: null, toast: vi.fn(), state: null, pullState: vi.fn() })
   host = document.createElement('div'); document.body.appendChild(host); root = createRoot(host)
   sheetHost = document.createElement('div'); document.body.appendChild(sheetHost); sheetRoot = createRoot(sheetHost)
 })
@@ -84,6 +84,22 @@ const type = (input, v) => act(() => {
 })
 
 describe('the cards', () => {
+  it('syncs Garmin on demand and shows imported health history', async () => {
+    mocks.user = { id: 'owner' }
+    mocks.config = { garminSync: true }
+    mocks.state = { garminHealth: { '2026-12-28': { rhr: 54, weightKg: 80 } } }
+    mocks.answers['/api/integrations/garmin/sync'] = { added: 1, skipped: 2, healthDays: 1 }
+    await mount()
+    const button = text => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === text)
+    await act(async () => button('Sync now').click())
+    expect(mocks.calls).toContainEqual(['/api/integrations/garmin/sync', null])
+    expect(mocks.pullState).toHaveBeenCalledOnce()
+    expect(host.querySelector('[role="status"]').textContent).toContain('Activities imported: 1')
+    act(() => button('Garmin health history').click())
+    expect(host.textContent).toContain('Resting heart rate 54 bpm')
+    expect(host.textContent).toContain('Weight 80 kg')
+  })
+
   it('a guest in a browser: the health stores live in the phone app, webhooks need a server, nothing fake to connect', async () => {
     await mount()
     expect([...host.querySelectorAll('.sect-t')].map(e => e.textContent)).toEqual(['Health & devices', 'Works with', 'Training apps', 'Backups & calendar', 'Automation', 'AI & API', 'Sister apps'])
