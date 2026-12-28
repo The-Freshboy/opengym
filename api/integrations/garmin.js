@@ -4,6 +4,12 @@ const DAY = 86400000;
 const PAGE_SIZE = 99;
 const MAX_PAGES = 10;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const HOUR = 3600000;
+const CHECK_INTERVAL = 5 * 60000;
+const sydneyClock = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Australia/Sydney', year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', hourCycle: 'h23',
+});
 const sports = [
   [/run/, 'run'], [/cycl|bik/, 'ride'], [/swim/, 'swim'], [/hik|walk/, 'hike'],
   [/row/, 'row'], [/ski|snowboard/, 'ski'], [/climb/, 'climb'], [/yoga|pilates/, 'yoga'],
@@ -143,27 +149,72 @@ export function mergeGarmin(state, data, stamp) {
   return { added, skipped, healthDays };
 }
 
-export function garminRoutes({ json, readSession, writeStateAs, key, ownerId, pull = pullGarmin }) {
+export function createGarminSync({
+  json, readSession, writeStateAs, key, ownerId, pull = pullGarmin,
+  ownerEnabled = () => true, daily = false, readDaily = () => null, saveDaily = () => {},
+  now = Date.now, logger = console,
+}) {
   let syncing = false;
-  return {
+  let retryAt = 0;
+  let completedDay = null;
+
+  async function sync() {
+    if (syncing) throw importError('Garmin sync is already running.', 409);
+    syncing = true;
+    try {
+      const data = await pull(key);
+      if (!ownerEnabled()) throw importError('Garmin sync is unavailable for this profile.', 404);
+      return writeStateAs(ownerId, (state, stamp) => mergeGarmin(state, data, stamp), {
+        skipIf: result => result.added === 0 && result.healthDays === 0,
+      });
+    } finally {
+      syncing = false;
+    }
+  }
+
+  async function runDue() {
+    if (!daily || !key || !ownerId || !ownerEnabled() || syncing) return;
+    const at = now();
+    if (at < retryAt) return;
+    const { year, month, day, hour } = Object.fromEntries(
+      sydneyClock.formatToParts(at).map(({ type, value }) => [type, value]),
+    );
+    const date = `${year}-${month}-${day}`;
+    if (Number(hour) < 6 || completedDay === date) return;
+    try {
+      if (readDaily(ownerId) === date) {
+        completedDay = date;
+        return;
+      }
+      const result = await sync();
+      saveDaily(ownerId, date);
+      completedDay = date;
+      logger.info('Garmin daily sync completed', result);
+      return result;
+    } catch {
+      retryAt = at + HOUR;
+      logger.warn('Garmin daily sync failed. Will retry in one hour.');
+    }
+  }
+
+  function start() {
+    if (!daily || !key || !ownerId) return;
+    void runDue();
+    setInterval(() => { void runDue(); }, CHECK_INTERVAL).unref();
+  }
+
+  const routes = {
     'POST /api/integrations/garmin/sync': async (req, res) => {
       const user = readSession(req);
       if (!user) return json(res, 401, { error: 'not signed in' });
       if (!key || !ownerId || user.id !== ownerId) return json(res, 404, { error: 'Garmin sync is unavailable for this profile.' });
-      if (syncing) return json(res, 409, { error: 'Garmin sync is already running.' });
-      syncing = true;
       try {
-        const data = await pull(key);
-        const result = writeStateAs(user.id, (state, stamp) => mergeGarmin(state, data, stamp), {
-          skipIf: result => result.added === 0 && result.healthDays === 0,
-        });
-        return json(res, 200, result);
+        return json(res, 200, await sync());
       } catch (error) {
         if (!error.status) throw error;
         return json(res, error.status, { error: error.message });
-      } finally {
-        syncing = false;
       }
     },
   };
+  return { routes, runDue, start };
 }

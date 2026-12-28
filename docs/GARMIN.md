@@ -397,6 +397,11 @@ Activity IDs are retained when a Garmin activity is deleted, so a later sync ski
 also skips existing activities of the same sport that started within five minutes. Health readings
 update their daily row. If a Garmin request fails, the sync leaves the profile unchanged.
 
+Set `GARMIN_DAILY_SYNC=1` on the API service to sync each day from 06:00 Australia/Sydney.
+The API catches up after a restart if the day's run is still due and retries failures after one
+hour. Manual sync uses the same importer and remains available. Remove `GARMIN_DAILY_SYNC` to
+return to manual sync only.
+
 To disable sync, remove the two environment settings and recreate the API container. To restore the
 previous build, redeploy the previous API and web images. Disabling sync leaves imported data in the profile.
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { garminRoutes, mergeGarmin, pullGarmin } from '../integrations/garmin.js';
+import { createGarminSync, mergeGarmin, pullGarmin } from '../integrations/garmin.js';
 import { stampPut } from '../sync-stamps.js';
 
 const day = '2026-12-28';
@@ -66,16 +66,69 @@ test('Garmin exchanges the key and queries official endpoints using the bearer t
 
 test('Garmin only runs for its configured profile, locks concurrent requests and skips writes on error', async () => {
   let rejectPull;
-  const route = garminRoutes({
+  const route = createGarminSync({
     key: 'demo-key', ownerId: 'owner', readSession: req => req.user,
     json: (_res, status) => status,
     pull: () => new Promise((_resolve, reject) => { rejectPull = reject; }),
     writeStateAs: () => assert.fail('failed pull must never write'),
-  })['POST /api/integrations/garmin/sync'];
+  }).routes['POST /api/integrations/garmin/sync'];
   assert.equal(await route({}), 401);
   assert.equal(await route({ user: { id: 'other' } }), 404);
   const first = route({ user: { id: 'owner' } });
   assert.equal(await route({ user: { id: 'owner' } }), 409);
   rejectPull(Object.assign(new Error('Garmin failed'), { status: 502 }));
   assert.equal(await first, 502);
+});
+
+test('daily Garmin sync uses Sydney dates, shares the manual lock and survives restarts', async () => {
+  let at = Date.parse('2026-12-27T18:59:00Z');
+  let savedDate = null;
+  let resolvePull;
+  const state = {};
+  const options = {
+    daily: true, key: 'demo-key', ownerId: 'owner', now: () => at,
+    readDaily: () => savedDate,
+    saveDaily: (_owner, date) => { savedDate = date; },
+    logger: { info() {}, warn() {} },
+    pull: () => new Promise(resolve => { resolvePull = resolve; }),
+    json: (_res, status) => status, readSession: () => ({ id: 'owner' }),
+    writeStateAs: (_owner, write) => write(state, at),
+  };
+  const service = createGarminSync(options);
+  await service.runDue();
+  assert.equal(resolvePull, undefined);
+  at += 60000;
+  const running = service.runDue();
+  assert.equal(await service.routes['POST /api/integrations/garmin/sync']({}), 409);
+  resolvePull(data);
+  assert.equal((await running).added, 1);
+  assert.equal(savedDate, day);
+  await createGarminSync({ ...options, pull: () => assert.fail('completed date must survive restart') }).runDue();
+
+  at += 86400000;
+  const next = service.runDue();
+  resolvePull(data);
+  assert.deepEqual(await next, { added: 0, skipped: 2, healthDays: 0 });
+  assert.equal(savedDate, '2026-12-29');
+});
+
+test('daily Garmin sync retries on failure and only records a successful day', async () => {
+  let at = Date.parse('2026-06-04T20:00:00Z');
+  let attempts = 0;
+  let savedDate;
+  const service = createGarminSync({
+    daily: true, key: 'demo-key', ownerId: 'owner', now: () => at,
+    pull: async () => { if (++attempts === 1) throw new Error('upstream unavailable'); return data; },
+    writeStateAs: (_owner, write) => write({}, at),
+    saveDaily: (_owner, date) => { savedDate = date; },
+    logger: { info() {}, warn() {} },
+  });
+  await service.runDue();
+  assert.equal(savedDate, undefined);
+  at += 59 * 60000;
+  await service.runDue();
+  assert.equal(attempts, 1);
+  at += 60000;
+  await service.runDue();
+  assert.equal(savedDate, '2026-06-05');
 });

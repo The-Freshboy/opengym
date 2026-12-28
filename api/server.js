@@ -43,7 +43,7 @@ import { atomicWrite as durableWrite } from './durable.js';
 import { ipv6Groups, guardedLookup, pushEndpointError, MAX_PUSH_ENDPOINT, outboundLookup } from './net-guard.js';
 import { createIntegrations } from './integrations/index.js';
 import { integrationRoutes } from './integrations/routes.js';
-import { garminRoutes } from './integrations/garmin.js';
+import { createGarminSync } from './integrations/garmin.js';
 import { buildIcs } from './integrations/calendar.js';
 import { deriveKey, seal as sealText, open as openSealed } from './integrations/crypto.js';
 import { excusedOn, nudgeFor, nudgeWindowOpen, toneOf } from './nudge.js';
@@ -195,6 +195,22 @@ function loadDb() {
   }
 }
 let db = loadDb();
+const garminDailyFile = path.join(DATA, 'garmin-daily.json');
+const garmin = createGarminSync({
+  json, readSession, writeStateAs, key: garminKey, ownerId: garminOwnerId,
+  daily: process.env.GARMIN_DAILY_SYNC === '1',
+  ownerEnabled: () => db.users.some(user => user.id === garminOwnerId && !user.disabled),
+  readDaily: ownerId => {
+    try {
+      const last = JSON.parse(fs.readFileSync(garminDailyFile, 'utf8'));
+      return last.ownerId === ownerId ? last.date : null;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    }
+  },
+  saveDaily: (ownerId, date) => atomicWrite(garminDailyFile, JSON.stringify({ ownerId, date }), 0o600),
+});
 db.users = db.users || [];
 db.creds = db.creds || [];
 db.subs = db.subs || [];
@@ -3649,7 +3665,7 @@ const routes = {
   // integrations/routes.js, handed the same helpers. With INTEGRATIONS unset they answer an empty
   // list (GET) or 404 "off", so the routes exist on every server and the app can tell.
   ...integrationRoutes({ json, readBody, readSession, hub: integrations, audit, origin: ORIGIN }),
-  ...garminRoutes({ json, readSession, writeStateAs, key: garminKey, ownerId: garminOwnerId }),
+  ...garmin.routes,
 
   /* ---------- trainers, gym leads, studios ---------- */
   // trainers/routes.js. Every decision about another profile is permissions.js; with TRAINERS
@@ -3688,6 +3704,7 @@ coachJobs.setProposalHook((uid, pending) => {
   });
 });
 integrations.start();
+garmin.start();
 startCadence({ users: () => db.users.filter(u => !u.disabled), userNow, skip: uid => !stateSummary(uid)?.consent });
 startWarmup();
 
