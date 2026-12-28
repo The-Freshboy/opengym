@@ -25,11 +25,11 @@ export async function pullGarmin(key, { fetcher = fetch, now = Date.now() } = {}
   const startDate = new Date(now - 29 * DAY).toISOString().slice(0, 10);
   const range = new URLSearchParams({ startDate, endDate });
   const signal = AbortSignal.timeout(25000);
-  async function request(path, authorization, method = 'GET') {
+  async function request(path, authorization, { method = 'GET', format = 'json' } = {}) {
     let response;
     try {
       response = await fetcher(HOST + path, {
-        method, headers: { Authorization: authorization, Accept: 'application/json' },
+        method, headers: { Authorization: authorization, Accept: format === 'text' ? 'text/plain' : 'application/json' },
         signal, redirect: 'error',
       });
     } catch {
@@ -41,14 +41,15 @@ export async function pullGarmin(key, { fetcher = fetch, now = Date.now() } = {}
     if (response.status === 429) throw importError('Garmin is rate limiting requests. Try again later.', 429);
     if (!response.ok) throw importError('Garmin could not complete the sync.');
     if (response.status === 204) return null;
-    try { return await response.json(); }
+    try { return await (format === 'text' ? response.text() : response.json()); }
     catch { throw importError('Garmin returned an unexpected response.'); }
   }
-  const auth = await request(TOKEN, 'ApiKey ' + key, 'POST');
-  if (typeof auth?.access_token !== 'string' || !auth.access_token) {
+  const auth = await request(TOKEN, 'ApiKey ' + key, { method: 'POST', format: 'text' });
+  const token = auth?.trim();
+  if (!token || /\s/.test(token)) {
     throw importError('Garmin did not return an access token.');
   }
-  const get = path => request(path, 'Bearer ' + auth.access_token);
+  const get = path => request(path, 'Bearer ' + token);
   async function getActivities() {
     const activities = [];
     for (let page = 0; page < MAX_PAGES; page++) {

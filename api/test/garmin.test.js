@@ -47,7 +47,8 @@ test('Garmin exchanges the key and queries official endpoints using the bearer t
     assert.equal(options.redirect, 'error');
     if (options.method === 'POST') {
       assert.equal(options.headers.Authorization, 'ApiKey demo-key');
-      return Response.json({ access_token: 'demo-token' });
+      assert.equal(options.headers.Accept, 'text/plain');
+      return new Response('demo-token\n', { headers: { 'Content-Type': 'text/plain' } });
     }
     assert.equal(options.headers.Authorization, 'Bearer demo-token');
     if (url.pathname.startsWith('/activitylist')) {
