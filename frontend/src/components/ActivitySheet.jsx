@@ -19,6 +19,32 @@ const SOURCE_LINE = {
   ah: 'From Apple Health',
   import: 'From an import',
   or: 'From openRunning',
+  garmin: 'From Garmin Connect',
+}
+
+const clock = sec => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}`
+const pace = sec => `${clock(sec)} /km`
+
+function GarminSummary({ metrics }) {
+  if (!metrics) return null
+  const m = metrics
+  const rows = [
+    ['Distance', m.distanceM, v => `${(v / 1000).toFixed(2)} km`],
+    ['Duration', m.durationSec, clock], ['Moving time', m.movingSec, clock],
+    ['Average pace', m.avgPaceSecPerKm, pace], ['Average heart rate', m.avgHrBpm, v => `${v} bpm`],
+    ['Maximum heart rate', m.maxHrBpm, v => `${v} bpm`], ['Average cadence', m.avgCadenceSpm, v => `${v} spm`],
+    ['Maximum cadence', m.maxCadenceSpm, v => `${v} spm`], ['Elevation gain', m.elevationGainM, v => `${v} m`],
+    ['Calories', m.caloriesKcal, v => `${v} kcal`], ['Aerobic training effect', m.aerobicTrainingEffect, String],
+    ['Anaerobic training effect', m.anaerobicTrainingEffect, String],
+    ['Running time', m.runSec, clock], ['Running pace', m.runPaceSecPerKm, pace],
+    ['Walking time', m.walkSec, clock], ['Walking pace', m.walkPaceSecPerKm, pace],
+    ['Running intervals', m.runCount, String], ['Walking intervals', m.walkCount, String],
+    ...Array.from({ length: 5 }, (_, i) => [`Heart rate zone ${i + 1}`, m[`zone${i + 1}Sec`], clock]),
+  ].filter(([, v]) => v != null)
+  return <section style={{ margin: '16px 0' }} aria-label={t('Garmin metrics')}>
+    <h4>{t('Garmin metrics')}</h4>
+    {rows.map(([label, value, format]) => <div key={label} className="row" style={{ justifyContent: 'space-between', gap: 12, padding: '5px 0' }}><span className="muted">{t(label)}</span><strong>{format(value)}</strong></div>)}
+  </section>
 }
 
 // Distances in the profile's unit: km, or miles next to lb.
@@ -68,6 +94,7 @@ function ActivityLog({ id = null, day = null, close }) {
       <span>{t('Date')}</span>
       <DateField value={d} max={todayISO()} onChange={setD} label={t('Date')} />
     </label>
+    <GarminSummary metrics={had?.garminMetrics} />
     <textarea ref={noteRef} className="input" rows={2} maxLength={NOTE_MAX} value={note}
       placeholder={t('How was it? (optional)')} onFocus={onNoteFocus} onChange={e => setNote(e.target.value)} />
     <div style={{ height: 16 }} />

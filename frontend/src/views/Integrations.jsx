@@ -198,6 +198,7 @@ export default function IntegrationsPage({ android = false, ios = false }) {
 
   return <>
     <p className="sect-f intg-intro">{t('Only what you switch on talks to anything. The rest stays out of your way.')}</p>
+    {user && config?.garminSync && !DEMO && !offlineBuild() && <GarminSync />}
     {server.error && <Section><Row icon="warning" iconTint="var(--orange)" title={t('Could not reach your server')} subtitle={t('Tap to try again')} onClick={() => server.load()} /></Section>}
     {dir.map(cat => <div key={cat.id}>
       <Section title={t(cat.title)}>
@@ -213,6 +214,52 @@ export default function IntegrationsPage({ android = false, ios = false }) {
     <input ref={fileRef} type="file" accept=".csv,.xml,text/csv,text/xml" style={{ display: 'none' }}
       onChange={ev => { const f = ev.target.files[0]; if (f) importFromApp(f); ev.target.value = '' }} />
   </>
+}
+
+function GarminSync() {
+  const health = useStore(s => s.S.garminHealth)
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState(null)
+  const [error, setError] = useState(null)
+  const [showHealth, setShowHealth] = useState(false)
+  const days = Object.entries(health || {}).sort(([a], [b]) => b.localeCompare(a))
+
+  async function sync() {
+    setBusy(true)
+    setResult(null)
+    setError(null)
+    let imported
+    try {
+      imported = await api('/api/integrations/garmin/sync', { method: 'POST', timeout: 35000 })
+      setResult(imported)
+      await useStore.getState().pullState()
+    } catch (failure) {
+      setError(imported ? t('The import was saved. Could not refresh your profile.') : failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <Section title={t('Garmin Connect')} footer={t('Import the latest 30 days of activities and health metrics from your Garmin account.')}>
+    <ActRow icon="repeat" label={busy ? t('Syncing…') : t('Sync now')} onClick={sync} disabled={busy} />
+    {error && <p className="sect-f" role="alert">{error}</p>}
+    {result && <p className="sect-f" role="status">
+      {t('Activities imported')}: {result.added} · {t('Activities updated')}: {result.updated ?? 0} · {t('Activities skipped')}: {result.skipped} · {t('Health days updated')}: {result.healthDays}
+    </p>}
+    {days.length > 0 && <button type="button" className="lrow tap" aria-expanded={showHealth} onClick={() => setShowHealth(value => !value)}>
+      <span className="lrow-m"><span className="lrow-t">{t('Garmin health history')}</span></span>
+    </button>}
+    {showHealth && days.map(([day, metrics]) => {
+      const summary = [
+        metrics.sleep != null && t('Sleep') + ' ' + Math.round(metrics.sleep) + ' min',
+        metrics.rhr != null && t('Resting heart rate') + ' ' + metrics.rhr + ' bpm',
+        metrics.hrv != null && t('HRV') + ' ' + metrics.hrv + ' ms',
+        metrics.steps != null && metrics.steps.toLocaleString() + ' ' + t('steps'),
+        metrics.weightKg != null && t('Weight') + ' ' + metrics.weightKg.toLocaleString() + ' kg',
+      ].filter(Boolean).join(' · ')
+      return <Row key={day} title={day} subtitle={summary} />
+    })}
+  </Section>
 }
 
 const healthOn = h => !!(h && (h.on || h.readHr || h.readWeight || h.readBody || h.readVitals || h.readSport))

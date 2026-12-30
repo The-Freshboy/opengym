@@ -23,6 +23,7 @@ import { policyFor, profileRule } from '../../frontend/src/lib/progression.js'
 import { buildSessionEntries, startsFromLast } from '../../frontend/src/lib/session-start.js'
 import { programmesOf, programmeStatus, programmeRoutineIds } from '../../frontend/src/lib/programmes.js'
 import { readingsOf, dailyModeOf } from '../../frontend/src/lib/weigh-ins.js'
+import { activitiesOf, SPORTS } from '../../frontend/src/lib/activities.js'
 import { setVideosOf, setVideoCount } from '../../frontend/src/lib/set-videos.js'
 import { MEASUREMENT_FIELDS, MEASUREMENT_KEYS, builtinUnit, normalizeMeasurementsState, sameMeasurementKind } from '../../frontend/src/lib/measurements.js'
 import { t } from './i18n.js'
@@ -885,8 +886,24 @@ export const searchExercises = {
   }
 }
 
+export const listActivities = {
+  name: 'list_activities',
+  description: 'Read completed non-gym activities such as runs and walks, newest first. Garmin metrics are included when recorded: distance, duration, pace (seconds/km), heart rate (bpm), cadence (steps/min), zone times and run/walk summaries. Missing metrics were not imported; do not assume zero or infer intervals.',
+  schema: { from: isoDate().optional(), to: isoDate().optional(), sport: z.enum(SPORTS).optional(), limit: z.number().int().min(1).max(200).optional() },
+  handler: ({ from, to, sport, limit } = {}) => {
+    const S = getState()
+    if (!S) return noState()
+    const matching = activitiesOf(S).filter(a => (!from || a.d >= from) && a.d <= (to || todayIso()) && (!sport || sport === a.sport))
+    const activities = matching.slice(0, limit || 25).map(a => ({
+      id: a.id, date: a.d, sport: a.sport, title: a.title || null, duration_min: a.min,
+      distance_km: a.km ?? null, source: a.src, ...(a.garminMetrics ? { garmin_metrics: a.garminMetrics } : {}),
+    }))
+    return { matching_count: matching.length, returned_count: activities.length, truncated: activities.length < matching.length, activities }
+  },
+}
+
 export const TOOLS = [
-  listRoutines, getRoutine, previewSession, getWeekPlan, listWorkouts, getWorkout, getBodyweight, getMeasurements, estimate1rm, muscleBalance, getProgramme, searchExercises
+  listRoutines, getRoutine, previewSession, getWeekPlan, listWorkouts, listActivities, getWorkout, getBodyweight, getMeasurements, estimate1rm, muscleBalance, getProgramme, searchExercises
 ]
 
 function noState() {

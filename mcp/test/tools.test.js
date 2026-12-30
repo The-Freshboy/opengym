@@ -59,6 +59,20 @@ beforeEach(() => {
 
 /* ---------- list_routines ---------- */
 
+test('list_activities returns running metrics, skips tombstones, filters dates and does not expose arbitrary data', () => {
+  S.activities = {
+    a: { d: '2026-07-26', sport: 'run', min: 28, km: 3, src: 'hc', note: 'private', garminMetrics: { avgHrBpm: 145, avgPaceSecPerKm: 560, zone2Sec: 1000, latitude: 12, maxHrBpm: 999 } },
+    b: { d: '2026-07-25', sport: 'hike', min: 60 }, c: { _ts: 1 },
+    d: { d: '2026-07-28', sport: 'run', min: 30 },
+  }
+  const result = call('list_activities', { sport: 'run' })
+  expect(result.matching_count).toBe(1)
+  expect(result.activities[0]).toMatchObject({ id: 'a', distance_km: 3, garmin_metrics: { avgHrBpm: 145, avgPaceSecPerKm: 560, zone2Sec: 1000 } })
+  expect(result.activities[0].garmin_metrics.latitude).toBeUndefined()
+  expect(result.activities[0].garmin_metrics.maxHrBpm).toBeUndefined()
+  expect(result.activities[0].note).toBeUndefined()
+})
+
 describe('list_routines', () => {
   test('returns the three starter routines with names + counts', () => {
     const r = call('list_routines')

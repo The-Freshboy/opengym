@@ -43,6 +43,7 @@ import { atomicWrite as durableWrite } from './durable.js';
 import { ipv6Groups, guardedLookup, pushEndpointError, MAX_PUSH_ENDPOINT, outboundLookup } from './net-guard.js';
 import { createIntegrations } from './integrations/index.js';
 import { integrationRoutes } from './integrations/routes.js';
+import { createGarminSync } from './integrations/garmin.js';
 import { buildIcs } from './integrations/calendar.js';
 import { deriveKey, seal as sealText, open as openSealed } from './integrations/crypto.js';
 import { excusedOn, nudgeFor, nudgeWindowOpen, toneOf } from './nudge.js';
@@ -164,6 +165,8 @@ const SECRET = fs.readFileSync(secretFile, 'utf8').trim();
 // Integrations (integrations/, docs/INTEGRATIONS.md): off unless INTEGRATIONS names some. Their
 // connections live in DATA_DIR/integrations/, sealed with a key derived from SECRET.
 const integrations = createIntegrations({ dataDir: DATA, secret: SECRET, version: '1' });
+const garminKey = process.env.GARMIN_PERSONAL_API_KEY?.trim();
+const garminOwnerId = process.env.GARMIN_PROFILE_ID?.trim();
 
 const dbFile = path.join(DATA, 'db.json');
 // Every account, passkey and invite. Only a missing file starts empty: an unreadable one (a write
@@ -192,6 +195,22 @@ function loadDb() {
   }
 }
 let db = loadDb();
+const garminDailyFile = path.join(DATA, 'garmin-daily.json');
+const garmin = createGarminSync({
+  json, readSession, writeStateAs, key: garminKey, ownerId: garminOwnerId,
+  daily: process.env.GARMIN_DAILY_SYNC === '1',
+  ownerEnabled: () => db.users.some(user => user.id === garminOwnerId && !user.disabled),
+  readDaily: ownerId => {
+    try {
+      const last = JSON.parse(fs.readFileSync(garminDailyFile, 'utf8'));
+      return last.ownerId === ownerId ? last.date : null;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    }
+  },
+  saveDaily: (ownerId, date) => atomicWrite(garminDailyFile, JSON.stringify({ ownerId, date }), 0o600),
+});
 db.users = db.users || [];
 db.creds = db.creds || [];
 db.subs = db.subs || [];
@@ -2622,6 +2641,7 @@ const routes = {
       // Which integrations this server offers (only to a session, like the Coach block). Absent
       // with INTEGRATIONS unset, which is how the app knows to show the server cards as off.
       ...(readSession(req) && integrations.publicConfig() ? { integrations: integrations.publicConfig() } : {}),
+      ...(garminKey && garminOwnerId && readSession(req)?.id === garminOwnerId ? { garminSync: true } : {}),
       // Trainers and studios (docs/TRAINERS.md): only to a session and only when on, so the app
       // shows no trace of the feature anywhere else.
       // `roles` decides whether the app shows the trainer dashboard; every route checks again anyway.
@@ -3645,6 +3665,7 @@ const routes = {
   // integrations/routes.js, handed the same helpers. With INTEGRATIONS unset they answer an empty
   // list (GET) or 404 "off", so the routes exist on every server and the app can tell.
   ...integrationRoutes({ json, readBody, readSession, hub: integrations, audit, origin: ORIGIN }),
+  ...garmin.routes,
 
   /* ---------- trainers, gym leads, studios ---------- */
   // trainers/routes.js. Every decision about another profile is permissions.js; with TRAINERS
@@ -3683,6 +3704,7 @@ coachJobs.setProposalHook((uid, pending) => {
   });
 });
 integrations.start();
+garmin.start();
 startCadence({ users: () => db.users.filter(u => !u.disabled), userNow, skip: uid => !stateSummary(uid)?.consent });
 startWarmup();
 

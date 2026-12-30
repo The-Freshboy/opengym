@@ -38,7 +38,7 @@ export const SPORT_ICON = {
 // The durations the sheet offers in one tap, in minutes.
 export const SPORT_PRESETS = [30, 60, 90]
 export const ACTIVITY_MIN_MAX = 24 * 60
-export const SOURCES = ['hc', 'ah', 'import', 'manual', 'or']
+export const SOURCES = ['hc', 'ah', 'import', 'manual', 'or', 'garmin']
 const TITLE_MAX = 80
 
 // What a sport asks of the muscles, for the recovery model: per 30 minutes, in hard-set
@@ -67,6 +67,26 @@ const isMap = v => !!v && typeof v === 'object' && !Array.isArray(v)
 const ISO = /^\d{4}-\d{2}-\d{2}$/
 const roundKm = v => Math.round(v * 100) / 100
 
+// Garmin-only summary values, with units in the field names. Keep this allowlist at
+// the read boundary so neither the activity UI nor MCP exposes arbitrary upstream data.
+const GARMIN_METRICS = {
+  durationSec: [1, 86400], movingSec: [1, 86400], elapsedSec: [1, 86400], distanceM: [1, 999999],
+  avgHrBpm: [20, 250], maxHrBpm: [20, 250], avgCadenceSpm: [1, 300], maxCadenceSpm: [1, 350],
+  elevationGainM: [0, 20000], caloriesKcal: [0, 20000], aerobicTrainingEffect: [0, 5], anaerobicTrainingEffect: [0, 5],
+  avgPaceSecPerKm: [60, 36000], runPaceSecPerKm: [60, 36000], walkPaceSecPerKm: [60, 36000],
+  runSec: [1, 86400], walkSec: [1, 86400], runDistanceM: [0, 999999], walkDistanceM: [0, 999999],
+  runCount: [1, 1000], walkCount: [1, 1000],
+  zone1Sec: [0, 86400], zone2Sec: [0, 86400], zone3Sec: [0, 86400], zone4Sec: [0, 86400], zone5Sec: [0, 86400],
+}
+export function readGarminMetrics(value) {
+  if (!isMap(value)) return null
+  const clean = Object.fromEntries(Object.entries(GARMIN_METRICS).flatMap(([key, [lo, hi]]) => {
+    const n = value[key]
+    return typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi ? [[key, n]] : []
+  }))
+  return Object.keys(clean).length ? clean : null
+}
+
 /** One stored entry read back: { d, sport, min, km?, at?, title?, src } or null for a cleared or broken one. */
 export function readActivity(entry) {
   if (!isMap(entry) || !ISO.test(String(entry.d || ''))) return null
@@ -77,12 +97,14 @@ export function readActivity(entry) {
   const at = Number(entry.at)
   const title = typeof entry.title === 'string' ? entry.title.trim().slice(0, TITLE_MAX) : ''
   const note = typeof entry.note === 'string' ? entry.note.trim().slice(0, NOTE_MAX) : ''
+  const garminMetrics = readGarminMetrics(entry.garminMetrics)
   return {
     d: entry.d, sport, min: Math.min(ACTIVITY_MIN_MAX, min),
     ...(km > 0 && km < 1000 ? { km: roundKm(km) } : {}),
     ...(at > 0 ? { at } : {}),
     ...(title ? { title } : {}),
     ...(note ? { note } : {}),
+    ...(garminMetrics ? { garminMetrics } : {}),
     src: SOURCES.includes(entry.src) ? entry.src : 'manual',
   }
 }

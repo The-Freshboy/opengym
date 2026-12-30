@@ -25,6 +25,12 @@ describe('activities: the stored entry', () => {
     expect(map.a1).toEqual({ _ts: 20 })
     expect(activitiesOf({ activities: map })).toEqual([])
   })
+  it('keeps valid Garmin metrics when an activity is edited and ignores unknown fields', () => {
+    const activity = { d: '2026-12-30', sport: 'run', min: 28, src: 'hc', garminMetrics: { avgHrBpm: 145, zone2Sec: 0, maxHrBpm: 900, latitude: 50 } }
+    const map = withActivity({}, 'a1', { ...readActivity(activity), note: 'Easy run' }, 20)
+    expect(map.a1.garminMetrics).toEqual({ avgHrBpm: 145, zone2Sec: 0 })
+    expect(map.a1.note).toBe('Easy run')
+  })
   it('adds up a month', () => {
     const S = { activities: {
       a: { d: '2026-10-03', sport: 'run', min: 40, km: 8 }, b: { d: '2026-10-10', sport: 'run', min: 50, km: 10.5 },

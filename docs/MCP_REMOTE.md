@@ -9,6 +9,10 @@ Every request carries a [scoped token](API_TOKENS.md), and every read and write 
 api with that token, which hands it only its categories. The tools a token cannot use are not
 even listed.
 
+For running analysis, grant Workouts **View** to use `list_activities`. It returns recorded cardio
+activity summaries and available Garmin running metrics (pace, heart rate, cadence, zone times and
+run/walk summaries), with no GPS tracks or raw sensor streams. No write permission is required.
+
 ## Turn it on
 
 In `.env`:

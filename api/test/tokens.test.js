@@ -110,6 +110,16 @@ test('scopedState: a category reads its keys, settings ride along, the never lis
   assert.deepEqual(readCategories({ workouts: 'view', plans: 'apply', notes: 'off' }), ['workouts', 'plans']);
 });
 
+test('Garmin activity metrics require workouts access and daily health does not ride along as a setting', () => {
+  const S = { ...doc(), activities: { a: { garminMetrics: { avgHrBpm: 140 } } }, garminHealth: { '2026-12-30': { hrv: 40, weightKg: 100 } } };
+  const w = scopedState(S, { workouts: 'view' });
+  assert.equal(w.activities.a.garminMetrics.avgHrBpm, 140);
+  assert.equal('garminHealth' in w, false);
+  const p = scopedState(S, { plans: 'view' });
+  assert.equal('activities' in p, false);
+  assert.equal('garminHealth' in p, false);
+});
+
 test('scopedState: own sounds never, body facts only with body weight or measurements (v1.4.5)', () => {
   const S = { ...doc(), sounds: [{ id: 's1', name: 'mine', m: { hash: 'a'.repeat(64) } }], heightCm: 181, birthYear: 1990, sex: 'female' };
   const plans = scopedState(S, { plans: 'view' });

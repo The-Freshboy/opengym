@@ -59,7 +59,10 @@ export const KEY_CATEGORY = {
 // Your own sounds (`sounds`, v1.4.5) are recordings of yours like the photos. A gym check-in
 // card (`gymCards`, and `lastGymCardId` naming the one last shown) holds the code that opens the
 // turnstile: no category, and no setting either.
-const NEVER = new Set(['dayPhotos', 'exMedia', 'dayForm', 'avatar', 'sounds', 'gymCards', 'lastGymCardId', 'active', 'coach', 'integrations', '_unstamped', '_prior', 'deleted', 'edited', 'undone']);
+// Garmin's daily health map holds sleep, HRV and weigh-ins together, not a general setting.
+// Keep it private until a dedicated health permission is provided; activity metrics are scoped
+// to workouts through KEY_CATEGORY above.
+const NEVER = new Set(['dayPhotos', 'exMedia', 'dayForm', 'avatar', 'sounds', 'gymCards', 'lastGymCardId', 'active', 'coach', 'integrations', 'garminHealth', '_unstamped', '_prior', 'deleted', 'edited', 'undone']);
 const NEVER_RE = /photo|avatar|video|secret|token|password|integration/i;
 // What the server keeps itself and the token reads along with the document, never writes.
 const BOOK = new Set(['_rev', '_wid', '_wids', '_ts']);

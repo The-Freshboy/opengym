@@ -65,6 +65,8 @@ describe('which tools a scoped token sees', () => {
     for (const t of ALL_TOOLS) expect(TOOL_NEEDS[t.name], t.name).toBeTruthy()
     expect(toolAllowed('list_workouts', null)).toBe(true)
     expect(toolAllowed('list_workouts', { workouts: 'view' })).toBe(true)
+    expect(toolAllowed('list_activities', { workouts: 'view' })).toBe(true)
+    expect(toolAllowed('list_activities', { plans: 'view' })).toBe(false)
     expect(toolAllowed('log_workout', { workouts: 'view' })).toBe(false)
     expect(toolAllowed('log_workout', { workouts: 'apply' })).toBe(true)
     expect(toolAllowed('create_routine', { plans: 'view', workouts: 'apply' })).toBe(false)

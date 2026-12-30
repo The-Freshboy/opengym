@@ -380,6 +380,42 @@ workout out of its own Health export. `watchClaimed` in `watch-sync.js` is the e
 
 ## Garmin's other programmes
 
+### Personal API on this self-hosted build
+
+Set `GARMIN_PROFILE_ID` to the OpenGYM profile ID that owns the Garmin account and inject
+`GARMIN_PERSONAL_API_KEY` into the API container from your server's secret store. For Docker Compose,
+the API service reads its environment from `.env`. The owner can find their profile ID in the signed-in
+`GET /api/me` response (`user.id`). Build the API and web images from this checkout.
+
+Sign in as that profile and use **Settings → Integrations → Garmin Connect → Sync now**. Each sync
+checks the last 30 calendar dates (UTC). Activities appear in History as summaries. Garmin health
+history on the same settings screen shows daily sleep, resting heart rate, overnight HRV, steps,
+and the last Garmin weigh-in for each date. These records are part of the profile's synced data and
+may be included in backups. Garmin weigh-ins are displayed in this history.
+
+Activity IDs are retained when a Garmin activity is deleted, so a later sync skips it. An existing
+Garmin run, or a unique existing activity of the same sport starting within five minutes, is
+enriched rather than duplicated; notes and manual edits are preserved. The sync checks the
+documented activity-detail endpoint for up to 12 recent runs per sync, with the activity-list
+summary as a fallback. The most recent 30 days can therefore be backfilled. Available run metrics
+include duration, distance, pace, average/maximum heart rate and cadence, elevation gain, calories,
+training effect, heart-rate zone times, and aggregate run/walk split summaries. Missing values are
+not guessed. GPS tracks and raw heart-rate streams are not stored; individual workout intervals
+are not reconstructed from aggregate split summaries. Metrics appear when opening the activity in
+History, and in the MCP `list_activities` tool for tokens with Workouts view permission. Health
+readings update their daily row. If a required Garmin request fails, the sync leaves the profile
+unchanged; unavailable optional detail does not prevent importing summaries.
+
+Set `GARMIN_DAILY_SYNC=1` on the API service to sync each day from 06:00 Australia/Sydney.
+The API catches up after a restart if the day's run is still due and retries failures after one
+hour. Manual sync uses the same importer and remains available. Remove `GARMIN_DAILY_SYNC` to
+return to manual sync only.
+
+To disable sync, remove the two environment settings and recreate the API container. To restore the
+previous build, redeploy the previous API and web images. Disabling sync leaves imported data in the profile.
+
+### Business APIs
+
 The **Garmin Connect Developer Program** (Health API, Activity API, Training API, Women's Health and
 Courses) is separate from Connect IQ: it is a server-to-server integration with Garmin Connect, for
 companies. It needs an application to Garmin (company name, use case, privacy policy, a server that
